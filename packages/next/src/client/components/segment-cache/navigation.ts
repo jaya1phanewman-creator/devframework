@@ -352,7 +352,8 @@ export function navigateToKnownRoute(
         accumulation,
         routeCacheEntry,
         navigateType,
-        navigationLock
+        navigationLock,
+        scrollBehavior
       )
     }
     return completeSoftNavigation(

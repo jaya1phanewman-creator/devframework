@@ -125,6 +125,9 @@ export interface ServerPatchAction {
   seed: NavigationSeed | null
   mpa: boolean
   navigateType: 'push' | 'replace'
+  // The original navigation's scroll behavior. Threaded through to preserve
+  // scroll: false across async PPR retry navigations.
+  scrollBehavior?: ScrollBehavior
 }
 
 /**

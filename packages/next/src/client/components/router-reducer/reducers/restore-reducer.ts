@@ -3,6 +3,7 @@ import type {
   ReducerState,
   RestoreAction,
 } from '../router-reducer-types'
+import { ScrollBehavior } from '../router-reducer-types'
 import { extractPathFromFlightRouterState } from '../compute-changed-path'
 import {
   FreshnessPolicy,
@@ -94,7 +95,9 @@ export function restoreReducer(
     null,
     // History traversal always uses 'replace'.
     'replace',
-    navigationLock
+    navigationLock,
+    // History traversal preserves the current scroll position by default.
+    ScrollBehavior.Default
   )
   return completeTraverseNavigation(
     state,
