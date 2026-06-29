@@ -412,14 +412,16 @@ pub async fn make_production_chunks(
                                 Request count is different in this case: Z + Z (better)
                                 Requests size is different (worse) in these cases: X + Z, Y + Z
 
-                                These cases are weighted based on their likelihood, by default:
+                                Each cost / benefit is weighted by the probabilities above. There are cases when
+                                we know that Z + Z is more likely due to common user behaviour. This is based on
+                                the "cluster" chunking heuristic we provide. We increase P(Z + Z) when two or more
+                                routes in a cluster request both chunk items together (ie. request Z). P(X + Z) and
+                                P(Y + Z) are therefore less likely. To increase P(Z + Z) while maintaining a total
+                                probability of 1, we do the following (when chunk items overlap in a cluster):
 
-                                W(Z + Z) = 1
-                                W(X + Z) = 1
-                                W(Y + Z) = 1
-
-                                However, W(Z + Z) = 2, if the chunk items are in multiple groups in a
-                                "cluster" (see the chunking heuristics).
+                                P'(X + Z) = (1/2) * P(X + Z)
+                                P'(Y + Z) = (1/2) * P(Y + Z)
+                                P'(Z + Z) = P(Z + Z) + (1/2) * P(X + Z) + (1/2) * P(Y + Z)
 
                                 d_req_z_z = W(Z + Z) * ((o_groups/groups) * (o_groups - 1)/rem_g) * (2 - 1)
                                           = W(Z + Z) * (o_groups * (o_groups - 1) / (groups * rem_g))
