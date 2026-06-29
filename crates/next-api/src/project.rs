@@ -69,7 +69,7 @@ use turbopack_core::{
     },
     module::{Module, Modules},
     module_graph::{
-        GraphEntries, ModuleGraph, SingleModuleGraph, VisitedModules,
+        GraphEntries, ModuleGraph, ModuleGraphOptions, SingleModuleGraph, VisitedModules,
         binding_usage_info::{
             BindingUsageInfo, OptionBindingUsageInfo, compute_binding_usage_info,
         },
@@ -1482,11 +1482,27 @@ impl Project {
         entry: ResolvedVc<Box<dyn Module>>,
     ) -> Result<Vc<ModuleGraph>> {
         Ok(if *self.per_page_module_graph().await? {
+            let is_production = self.next_mode().await?.is_production();
+            let turbopack_remove_unused_imports = *self
+                .next_config()
+                .turbopack_remove_unused_imports(self.next_mode())
+                .await?;
+            let scope_hoisting = *self
+                .next_config()
+                .turbo_scope_hoisting(self.next_mode())
+                .await?;
             ModuleGraph::from_graphs(
                 vec![SingleModuleGraph::new_with_entry(
                     ChunkGroupEntry::Entry(vec![entry]),
-                    /* include_traced */ *self.should_write_nft_manifests().await?,
-                    /* include_binding_usage */ self.next_mode().await?.is_production(),
+                    ModuleGraphOptions {
+                        // Per-page graphs never run the module-id strategy (that uses the whole-app
+                        // graph), so no ident strings are needed here.
+                        include_ident_strings: false,
+                        include_side_effects: turbopack_remove_unused_imports,
+                        include_mergeable: scope_hoisting,
+                        include_traced: *self.should_write_nft_manifests().await?,
+                        include_binding_usage: is_production,
+                    },
                 )],
                 None,
             )
@@ -1502,6 +1518,15 @@ impl Project {
         evaluatable_assets: Vc<EvaluatableAssets>,
     ) -> Result<Vc<ModuleGraph>> {
         Ok(if *self.per_page_module_graph().await? {
+            let is_production = self.next_mode().await?.is_production();
+            let turbopack_remove_unused_imports = *self
+                .next_config()
+                .turbopack_remove_unused_imports(self.next_mode())
+                .await?;
+            let scope_hoisting = *self
+                .next_config()
+                .turbo_scope_hoisting(self.next_mode())
+                .await?;
             let entries = evaluatable_assets
                 .await?
                 .iter()
@@ -1512,8 +1537,15 @@ impl Project {
                 vec![SingleModuleGraph::new_with_entries(
                     GraphEntries::from_chunk_groups(vec![ChunkGroupEntry::Entry(entries)])
                         .resolved_cell(),
-                    /* include_traced */ *self.should_write_nft_manifests().await?,
-                    /* include_binding_usage */ self.next_mode().await?.is_production(),
+                    ModuleGraphOptions {
+                        // Per-page graphs never run the module-id strategy (that uses the whole-app
+                        // graph), so no ident strings are needed here.
+                        include_ident_strings: false,
+                        include_side_effects: turbopack_remove_unused_imports,
+                        include_mergeable: scope_hoisting,
+                        include_traced: *self.should_write_nft_manifests().await?,
+                        include_binding_usage: is_production,
+                    },
                 )],
                 None,
             )
@@ -1807,16 +1839,16 @@ impl Project {
         // appears in the module graph, but the synthesized `target.css` module's path suffix does.
         // `ident.path.path` does not include the query string (that lives on `ident.query`), so
         // `ends_with` is the correct matcher here.
-        static FEATURE_MODULE_PATH_SUFFIXES: &[(&str, &str)] = &[
-            ("next/image", "/next/image.js"),
-            ("next/future/image", "/next/future/image.js"),
-            ("next/legacy/image", "/next/legacy/image.js"),
-            ("next/script", "/next/script.js"),
-            ("next/dynamic", "/next/dynamic.js"),
-            ("next/font/google", "/next/font/google/target.css"),
-            ("next/font/local", "/next/font/local/target.css"),
-            ("@next/font/google", "/@next/font/google/target.css"),
-            ("@next/font/local", "/@next/font/local/target.css"),
+        static FEATURE_MODULE_PATH_SUFFIXES: &[(RcStr, &str)] = &[
+            (rcstr!("next/image"), "/next/image.js"),
+            (rcstr!("next/future/image"), "/next/future/image.js"),
+            (rcstr!("next/legacy/image"), "/next/legacy/image.js"),
+            (rcstr!("next/script"), "/next/script.js"),
+            (rcstr!("next/dynamic"), "/next/dynamic.js"),
+            (rcstr!("next/font/google"), "/next/font/google/target.css"),
+            (rcstr!("next/font/local"), "/next/font/local/target.css"),
+            (rcstr!("@next/font/google"), "/@next/font/google/target.css"),
+            (rcstr!("@next/font/local"), "/@next/font/local/target.css"),
         ];
 
         // TODO: useSwcLoader is not being reported as it is not directly corresponds (it checks
@@ -1883,12 +1915,12 @@ impl Project {
         //     to that feature's unique-importer set.
         let module_graph = self.whole_app_module_graphs().await?.full.await?;
 
-        let matching: FxHashMap<ResolvedVc<Box<dyn Module>>, &'static str> = module_graph
+        let matching: FxHashMap<ResolvedVc<Box<dyn Module>>, &'static RcStr> = module_graph
             .iter_nodes()
             .map(async |node| {
-                let ident = node.ident().await?;
+                let ident = module_graph.module_ident_resolved(node)?.await?;
                 let path = &ident.path.path;
-                for &(feature, suffix) in FEATURE_MODULE_PATH_SUFFIXES {
+                for (feature, suffix) in FEATURE_MODULE_PATH_SUFFIXES {
                     if path.ends_with(suffix) {
                         return Ok(Some((node, feature)));
                     }
@@ -1907,13 +1939,13 @@ impl Project {
         // We could filter via `BindingUsageInfo` to only count edges that survive tree-shaking,
         // but staying parallel to webpack lets dashboards compare counts across the two bundlers
         // directly.
-        let mut pairs: FxHashSet<(&'static str, ResolvedVc<Box<dyn Module>>)> =
-            FxHashSet::default();
+        let mut pairs: Vec<(&'static RcStr, ResolvedVc<Box<dyn Module>>)> =
+            Vec::with_capacity(matching.len() * 2);
         module_graph.traverse_edges_unordered(|parent, node| {
             if let Some((parent_node, _)) = parent
                 && let Some(&feature) = matching.get(&node)
             {
-                pairs.insert((feature, parent_node));
+                pairs.push((feature, parent_node));
             }
             Ok(())
         })?;
@@ -1925,7 +1957,7 @@ impl Project {
         let parent_source_keys = pairs
             .into_iter()
             .map(async |(feature, parent)| {
-                let ident = parent.ident().await?;
+                let ident = module_graph.module_ident_resolved(parent)?.await?;
                 let key = (
                     ident.path.path.clone(),
                     ident.query.clone(),
@@ -1936,13 +1968,13 @@ impl Project {
             .try_join()
             .await?;
 
-        let mut importers: FxHashMap<&'static str, FxHashSet<(RcStr, RcStr, RcStr)>> =
+        let mut importers: FxHashMap<&'static RcStr, FxHashSet<(RcStr, RcStr, RcStr)>> =
             FxHashMap::default();
         for (feature, key) in parent_source_keys {
             importers.entry(feature).or_default().insert(key);
         }
         for (feature, unique_sources) in importers {
-            features.push((RcStr::from(feature), unique_sources.len() as u32));
+            features.push((feature.clone(), unique_sources.len() as u32));
         }
 
         features.sort_by(|a, b| a.0.cmp(&b.0));
@@ -2717,19 +2749,35 @@ async fn whole_app_module_graph_operation(
         let next_mode = project.next_mode();
         let should_trace = *project.should_write_nft_manifests().await?;
         let should_read_binding_usage = next_mode.await?.is_production();
-        let base_single_module_graph = SingleModuleGraph::new_with_entries(
-            project.get_all_entries().to_resolved().await?,
-            should_trace,
-            should_read_binding_usage,
-        );
-        let base_visited_modules = VisitedModules::from_graph(base_single_module_graph);
-
-        let base = ModuleGraph::from_graphs(vec![base_single_module_graph], None);
-
         let turbopack_remove_unused_imports = *project
             .next_config()
             .turbopack_remove_unused_imports(next_mode)
             .await?;
+        let scope_hoisting = *project
+            .next_config()
+            .turbo_scope_hoisting(next_mode)
+            .await?;
+        let graph_options = ModuleGraphOptions {
+            // Store each module's `ident_string()` in production so the deterministic module-id
+            // strategy (`get_global_module_id_strategy`, which runs only on this whole-app graph)
+            // reads it from the graph instead of fanning out a `to_string()` per module.
+            include_ident_strings: should_read_binding_usage,
+            // Store each module's `side_effects()` so the side-effect-free aggregation reads it
+            // from the graph. Only needed (and only run) when tree-shaking unused imports.
+            include_side_effects: turbopack_remove_unused_imports,
+            // Store each module's `is_mergeable()` so module merging reads it from the graph. Only
+            // needed (and only run) when scope hoisting / module merging is enabled.
+            include_mergeable: scope_hoisting,
+            include_traced: should_trace,
+            include_binding_usage: should_read_binding_usage,
+        };
+        let base_single_module_graph = SingleModuleGraph::new_with_entries(
+            project.get_all_entries().to_resolved().await?,
+            graph_options,
+        );
+        let base_visited_modules = VisitedModules::from_graph(base_single_module_graph);
+
+        let base = ModuleGraph::from_graphs(vec![base_single_module_graph], None);
 
         let base = if turbopack_remove_unused_imports {
             // TODO suboptimal that we do compute_binding_usage_info twice (once for the base
@@ -2748,8 +2796,7 @@ async fn whole_app_module_graph_operation(
         let additional_module_graph = SingleModuleGraph::new_with_entries_visited(
             additional_entries,
             base_visited_modules,
-            should_trace,
-            should_read_binding_usage,
+            graph_options,
         );
 
         if !span.is_disabled() {
