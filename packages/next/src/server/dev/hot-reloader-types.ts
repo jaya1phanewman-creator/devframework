@@ -268,6 +268,7 @@ export interface NextJsHotReloaderInterface {
     isApp,
     url,
     subscribeToChanges,
+    force,
   }: {
     page: string
     clientOnly: boolean
@@ -284,6 +285,13 @@ export interface NextJsHotReloaderInterface {
      * keep firing on every file change for the life of the dev server.
      */
     subscribeToChanges?: boolean
+    /**
+     * Force a rebuild even if the entry is already built. Used to recover a
+     * route whose source file exists but is missing from the route manifest (a
+     * concurrent compilation can regenerate the manifest without it), where a
+     * normal `ensure` call would short-circuit without recompiling.
+     */
+    force?: boolean
   }): Promise<void>
   close(): void
 }

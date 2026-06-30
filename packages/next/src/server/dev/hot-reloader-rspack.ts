@@ -151,6 +151,7 @@ export default class HotReloaderRspack extends HotReloaderWebpack {
     definition,
     isApp,
     url,
+    force,
   }: {
     page: string
     clientOnly: boolean
@@ -158,6 +159,7 @@ export default class HotReloaderRspack extends HotReloaderWebpack {
     isApp?: boolean
     definition?: RouteDefinition
     url?: string
+    force?: boolean
   }): Promise<void> {
     await super.ensurePage({
       page,
@@ -166,6 +168,7 @@ export default class HotReloaderRspack extends HotReloaderWebpack {
       definition,
       isApp,
       url,
+      force,
     })
     const entries = getEntries(this.multiCompiler!.outputPath)
     const builtEntries: { [entryName: string]: any } = {}

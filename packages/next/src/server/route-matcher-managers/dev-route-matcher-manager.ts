@@ -9,7 +9,11 @@ import { cyan } from '../../lib/picocolors'
 import type { RouteMatcher } from '../route-matchers/route-matcher'
 
 export interface RouteEnsurer {
-  ensure(match: RouteMatch, pathname: string): Promise<void>
+  ensure(
+    match: RouteMatch,
+    pathname: string,
+    opts?: { force?: boolean }
+  ): Promise<void>
 }
 
 export class DevRouteMatcherManager extends DefaultRouteMatcherManager {
@@ -75,11 +79,31 @@ export class DevRouteMatcherManager extends DefaultRouteMatcherManager {
 
       // Iterate over the production matches again, this time we should be able
       // to match it against the production matcher unless there's an error.
+      let matched = false
       for await (const productionMatch of this.production.matchAll(
         pathname,
         options
       )) {
+        matched = true
         yield productionMatch
+      }
+
+      // The development matcher found this route from its source file, but it's
+      // missing from the route manifest after ensuring it. This happens when a
+      // concurrent compilation (e.g. triggered by a rapid edit or a branch
+      // switch) regenerated the manifest without this route while its on-demand
+      // entry stayed built, so the `ensure` call above short-circuited without
+      // recompiling. Force a rebuild and reload once more so the route is
+      // re-emitted to the manifest, instead of reporting it as a 404.
+      if (!matched) {
+        await this.ensurer.ensure(developmentMatch, pathname, { force: true })
+        await this.production.reload()
+        for await (const productionMatch of this.production.matchAll(
+          pathname,
+          options
+        )) {
+          yield productionMatch
+        }
       }
     }
 

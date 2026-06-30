@@ -232,12 +232,13 @@ export default class DevServer extends Server {
     const { pagesDir, appDir } = findPagesDir(this.dir)
 
     const ensurer: RouteEnsurer = {
-      ensure: async (match, pathname) => {
+      ensure: async (match, pathname, opts) => {
         await this.ensurePage({
           definition: match.definition,
           page: match.definition.page,
           clientOnly: false,
           url: pathname,
+          force: opts?.force,
         })
       },
     }
@@ -979,6 +980,7 @@ export default class DevServer extends Server {
     appPaths?: ReadonlyArray<string> | null
     definition: RouteDefinition | undefined
     url?: string
+    force?: boolean
   }): Promise<void> {
     await this.bundlerService.ensurePage(opts)
   }

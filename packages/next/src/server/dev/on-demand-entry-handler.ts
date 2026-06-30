@@ -816,12 +816,14 @@ export function onDemandEntryHandler({
     definition,
     isApp,
     url,
+    force,
   }: {
     page: string
     appPaths: ReadonlyArray<string> | null
     definition: RouteDefinition | undefined
     isApp: boolean | undefined
     url?: string
+    force?: boolean
   }): Promise<void> {
     const stalledTime = 60
     const stalledEnsureTimeout = setTimeout(() => {
@@ -884,7 +886,13 @@ export function onDemandEntryHandler({
         ) {
           curEntries[entryKey].dispose = false
           curEntries[entryKey].lastActiveTime = Date.now()
-          if (curEntries[entryKey].status === BUILT) {
+          // `force` rebuilds an already-built entry. A request can find a route
+          // whose source file exists but is missing from the route manifest,
+          // because a concurrent compilation (e.g. from a rapid edit or branch
+          // switch) regenerated the manifest without it. Re-requesting it would
+          // otherwise short-circuit here without recompiling, so the route
+          // would stay a 404 until the file changed again.
+          if (curEntries[entryKey].status === BUILT && !force) {
             return {
               entryKey,
               newEntry: false,
@@ -1034,6 +1042,7 @@ export function onDemandEntryHandler({
     definition?: RouteDefinition
     isApp?: boolean
     url?: string
+    force?: boolean
   }
 
   // Make sure that we won't have multiple invalidations ongoing concurrently.
@@ -1058,6 +1067,7 @@ export function onDemandEntryHandler({
       definition,
       isApp,
       url,
+      force,
     }: EnsurePageOptions) {
       // If the route is actually an app page route, then we should have access
       // to the app route definition, and therefore, the appPaths from it.
@@ -1066,17 +1076,23 @@ export function onDemandEntryHandler({
       }
 
       // Wrap the invocation of the ensurePageImpl function in the pending
-      // wrapper, which will ensure that we don't have multiple compilations
-      // for the same page happening concurrently.
-      return batcher.batch({ page, appPaths, definition, isApp }, async () => {
-        await ensurePageImpl({
-          page,
-          appPaths,
-          definition,
-          isApp,
-          url,
-        })
-      })
+      // wrapper, which will ensure that we don't have multiple compilations for
+      // the same page happening concurrently. `force` is part of the cache key
+      // so a forced rebuild is never deduped with a concurrent normal `ensure`
+      // call for the same page.
+      return batcher.batch(
+        { page, appPaths, definition, isApp, force },
+        async () => {
+          await ensurePageImpl({
+            page,
+            appPaths,
+            definition,
+            isApp,
+            url,
+            force,
+          })
+        }
+      )
     },
     onHMR(client: ws, getHmrServerError: () => Error | null) {
       let bufferedHmrServerError: Error | null = null

@@ -1838,6 +1838,7 @@ export default class HotReloaderWebpack implements NextJsHotReloaderInterface {
     definition,
     isApp,
     url,
+    force,
   }: {
     page: string
     clientOnly: boolean
@@ -1849,6 +1850,7 @@ export default class HotReloaderWebpack implements NextJsHotReloaderInterface {
     // no-op for webpack: webpack's on-demand entry handler does not wire HMR
     // subscriptions per entry the way Turbopack does.
     subscribeToChanges?: boolean
+    force?: boolean
   }): Promise<void> {
     return this.hotReloaderSpan
       .traceChild('ensure-page', {
@@ -1872,6 +1874,7 @@ export default class HotReloaderWebpack implements NextJsHotReloaderInterface {
           definition,
           isApp,
           url,
+          force,
         })
       })
   }
